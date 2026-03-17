@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SAR Flood Mapping Tool</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Project name modal -->
+  <div id="project-modal">
+    <div class="modal-content">
+      <h2>🌍 Connect to Google Earth Engine</h2>
+      <p>Enter your GEE cloud project name to get started.</p>
+      <input type="text" id="project-name" placeholder="e.g. my-gee-project" autofocus />
+      <button id="project-submit-btn">Connect</button>
+      <p id="project-error" class="error-text hidden"></p>
+    </div>
+  </div>
+
+  <div id="sidebar">
+    <h1>🌊 SAR Flood Mapper</h1>
+    <p class="subtitle">Sentinel-1 based flood detection using Google Earth Engine</p>
+
+    <form id="params-form">
+      <fieldset>
+        <legend>Pre-Flood Period</legend>
+        <label>Start <input type="date" id="before_start" value="2023-06-01" required /></label>
+        <label>End <input type="date" id="before_end" value="2023-06-15" required /></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Post-Flood Period</legend>
+        <label>Start <input type="date" id="after_start" value="2023-07-01" required /></label>
+        <label>End <input type="date" id="after_end" value="2023-07-14" required /></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>SAR Parameters</legend>
+        <label>Polarization
+          <select id="polarization">
+            <option value="VH" selected>VH</option>
+            <option value="VV">VV</option>
+          </select>
+        </label>
+        <label>Pass Direction
+          <select id="pass_direction">
+            <option value="DESCENDING" selected>Descending</option>
+            <option value="ASCENDING">Ascending</option>
+          </select>
+        </label>
+        <label>Threshold
+          <input type="number" id="threshold" value="1.25" step="0.05" min="0.5" max="3" required />
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Area of Interest</legend>
+        <label>Country
+          <select id="admin0">
+            <option value="">— Loading… —</option>
+          </select>
+        </label>
+        <label>State / Province
+          <select id="admin1" disabled>
+            <option value="">— Select country first —</option>
+          </select>
+        </label>
+        <label>District
+          <select id="admin2" disabled>
+            <option value="">— Select state first —</option>
+          </select>
+        </label>
+        <button type="button" id="use-admin-btn" disabled>Use Selected Boundary</button>
+        <p class="hint">Or draw a polygon on the map instead.</p>
+      </fieldset>
+      <button type="submit" id="analyze-btn">Analyze Flood</button>
+    </form>
+
+    <div id="results" class="hidden">
+      <h2>Results</h2>
+      <div class="stat"><span>Flooded Area</span><strong id="stat-flood">—</strong> ha</div>
+      <div class="stat"><span>Exposed Population</span><strong id="stat-pop">—</strong></div>
+      <div class="stat"><span>Affected Cropland</span><strong id="stat-crop">—</strong> ha</div>
+      <div class="stat"><span>Affected Urban</span><strong id="stat-urban">—</strong> ha</div>
+    </div>
+
+    <div id="layers-panel" class="hidden">
+      <h2>Map Layers</h2>
+      <div id="layer-toggles"></div>
+    </div>
+
+    <div id="loading" class="hidden">
+      <div class="spinner"></div>
+      <p>Running analysis on Earth Engine…</p>
+    </div>
+  </div>
+
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

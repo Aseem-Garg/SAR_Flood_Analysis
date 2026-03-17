@@ -1,0 +1,164 @@
+// ================= USER DEFINED PARAMETERS ===================
+
+// Uncomment the following line to use the Beira, Mozambique demo polygon
+// var table2 = ee.FeatureCollection(ee.Geometry.Polygon(
+//   [[[35.53377589953368, -19.6674648789114], [34.50106105578368, -18.952058786515526], [33.63314113390868, -19.87423907259203], [34.74825343859618, -20.61123742951084]]]
+// ));
+var admin0 = ee.FeatureCollection("projects/sat-io/open-datasets/geoboundaries/CGAZ_ADM0");
+var admin1 = ee.FeatureCollection("projects/sat-io/open-datasets/geoboundaries/CGAZ_ADM1");
+var admin2 = ee.FeatureCollection("projects/sat-io/open-datasets/geoboundaries/CGAZ_ADM2");
+
+var before_start = '2023-06-01';
+var before_end = '2023-06-15';
+var after_start = '2023-07-01';
+var after_end = '2023-07-14';
+
+var polarization = 'VH';
+var pass_direction = 'DESCENDING';
+var difference_threshold = 1.25;
+var aoi = ee.FeatureCollection(table2);
+
+// ================= LOAD & FILTER SENTINEL-1 ===================
+
+var collection = ee.ImageCollection('COPERNICUS/S1_GRD')
+  .filter(ee.Filter.eq('instrumentMode','IW'))
+  .filter(ee.Filter.listContains('transmitterReceiverPolarisation', polarization))
+  .filter(ee.Filter.eq('orbitProperties_pass', pass_direction))
+  .filterBounds(aoi)
+  .select(polarization);
+
+var before_collection = collection.filterDate(before_start, before_end);
+var after_collection = collection.filterDate(after_start, after_end);
+
+var before = before_collection.mosaic().clip(aoi);
+var after = after_collection.mosaic().clip(aoi);
+
+var smoothing_radius = 50;
+var before_filtered = before.focal_mean(smoothing_radius, 'circle', 'meters');
+var after_filtered = after.focal_mean(smoothing_radius, 'circle', 'meters');
+
+// ================= CHANGE DETECTION ===================
+
+var difference = after_filtered.divide(before_filtered);
+var flooded_raw = difference.gt(difference_threshold);
+
+var swater = ee.Image('JRC/GSW1_0/GlobalSurfaceWater').select('seasonality');
+var swater_mask = swater.gte(10).updateMask(swater.gte(10));
+var flooded_mask = flooded_raw.where(swater_mask, 0);
+var flooded = flooded_mask.updateMask(flooded_mask);
+flooded = flooded.updateMask(flooded.connectedPixelCount().gte(8));
+
+var DEM = ee.Image('WWF/HydroSHEDS/03VFDEM');
+var slope = ee.Algorithms.Terrain(DEM).select('slope');
+flooded = flooded.updateMask(slope.lt(5));
+
+// ================= FLOOD AREA ===================
+
+var flood_pixelarea = flooded.multiply(ee.Image.pixelArea());
+var flood_stats = flood_pixelarea.reduceRegion({
+  reducer: ee.Reducer.sum(),
+  geometry: aoi,
+  scale: 10,
+  bestEffort: true
+});
+var flood_area_ha = flood_stats.getNumber(polarization).divide(10000).round();
+
+// ================= POPULATION EXPOSURE ===================
+
+var population_count = ee.Image('JRC/GHSL/P2016/POP_GPW_GLOBE_V1/2015').clip(aoi);
+var GHSLprojection = population_count.projection();
+var flooded_res1 = flooded.reproject({crs: GHSLprojection});
+var population_exposed = population_count.updateMask(flooded_res1).updateMask(population_count);
+var pop_stats = population_exposed.reduceRegion({
+  reducer: ee.Reducer.sum(),
+  geometry: aoi,
+  scale: 250,
+  maxPixels: 1e9
+});
+var number_pp_exposed = pop_stats.getNumber('population_count').round();
+
+// ================= DYNAMIC WORLD - CROPLAND & URBAN ===================
+
+var dw = ee.ImageCollection('GOOGLE/DYNAMICWORLD/V1')
+  .filterDate(before_end, after_end)
+  .filterBounds(aoi);
+var dw_mosaic = dw.select('label').mode().clip(aoi);
+var DWprojection = dw_mosaic.projection();
+var flooded_res = flooded.reproject({crs: DWprojection});
+
+var cropland = dw_mosaic.updateMask(dw_mosaic.eq(3));
+var cropland_affected = flooded_res.updateMask(cropland);
+var crop_area_ha = cropland_affected.multiply(ee.Image.pixelArea())
+  .reduceRegion({
+    reducer: ee.Reducer.sum(),
+    geometry: aoi,
+    scale: 10,
+    maxPixels: 1e13
+  }).getNumber('label').divide(10000).round();
+
+var urban = dw_mosaic.updateMask(dw_mosaic.eq(7));
+var urban_affected = flooded_res.updateMask(urban);
+var urban_area_ha = urban_affected.multiply(ee.Image.pixelArea())
+  .reduceRegion({
+    reducer: ee.Reducer.sum(),
+    geometry: aoi,
+    scale: 10,
+    bestEffort: true,
+    maxPixels: 1e13
+  }).getNumber('label').divide(10000).round();
+
+// ================= DISPLAY MAP ===================
+
+Map.centerObject(aoi, 8);
+Map.addLayer(before_filtered, {min: -25, max: 0}, 'Before Flood', false);
+Map.addLayer(after_filtered, {min: -25, max: 0}, 'After Flood', false);
+Map.addLayer(difference, {min: 0, max: 2}, 'Difference Layer', false);
+Map.addLayer(flooded, {palette: ['0000FF']}, 'Flooded Areas');
+Map.addLayer(cropland, {palette: ['30b21c']}, 'Cropland', false);
+Map.addLayer(cropland_affected, {palette: ['30b21c']}, 'Affected Cropland');
+Map.addLayer(urban, {palette: ['grey']}, 'Urban', false);
+Map.addLayer(urban_affected, {palette: ['black']}, 'Affected Urban');
+Map.addLayer(population_exposed, {
+  min: 0,
+  max: 200,
+  palette: ['yellow', 'orange', 'red']
+}, 'Exposed Population');
+
+// ================= EXPORTS ===================
+
+Export.image.toDrive({
+  image: flooded,
+  description: 'Flood_extent_raster',
+  fileNamePrefix: 'flooded',
+  region: aoi.geometry(),
+  maxPixels: 1e10
+});
+
+Export.image.toDrive({
+  image: population_exposed,
+  description: 'Exposed_Population',
+  scale: 250,
+  fileNamePrefix: 'population_exposed',
+  region: aoi.geometry(),
+  maxPixels: 1e10
+});
+
+Export.table.toDrive({
+  collection: flooded.reduceToVectors({
+    scale: 10,
+    geometryType: 'polygon',
+    geometry: aoi,
+    bestEffort: true,
+    tileScale: 2
+  }),
+  description: 'Flood_extent_vector',
+  fileFormat: 'SHP',
+  fileNamePrefix: 'flooded_vec'
+});
+
+// ================= PRINT SUMMARY ===================
+
+print('Flooded Area (ha):', flood_area_ha);
+print('Exposed Population:', number_pp_exposed);
+print('Affected Cropland (ha):', crop_area_ha);
+print('Affected Urban Area (ha):', urban_area_ha);
