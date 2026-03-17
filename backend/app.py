@@ -148,4 +148,9 @@ def health():
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    import logging
+    log = logging.getLogger("werkzeug")
+    log.setLevel(logging.ERROR)
+    print("Backend running at http://localhost:5000")
+    print("Open frontend at http://localhost:8080")
+    app.run(debug=False, port=5000)
